@@ -1,0 +1,67 @@
+﻿@page "/"
+@inject IApiService ApiService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>PixieDust - Home</PageTitle>
+
+<h1>✨ PixieDust PWA</h1>
+
+<p>Welcome to PixieDust! This is a Blazor WebAssembly Progressive Web App with Azure AD authentication using PKCE.</p>
+
+<AuthorizeView>
+    <Authorized>
+        <div class="alert alert-success">
+            <h4>👋 Hello, @context.User.Identity?.Name!</h4>
+            <p>You are successfully authenticated with Azure AD.</p>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <div class="alert alert-info">
+            <h4>🔐 Authentication Required</h4>
+            <p>Please log in to access protected features.</p>
+            <a href="authentication/login" class="btn btn-primary">Log In</a>
+        </div>
+    </NotAuthorized>
+</AuthorizeView>
+
+<hr />
+
+<h2>Public API Test</h2>
+<button class="btn btn-secondary" @onclick="CallPublicApi" disabled="@isLoadingPublic">
+    @if (isLoadingPublic)
+    {
+        <span class="spinner-border spinner-border-sm me-2"></span>
+    }
+    Call Public API
+</button>
+
+@if (!string.IsNullOrEmpty(publicMessage))
+{
+    <div class="alert alert-info mt-3">
+        <strong>Public API Response:</strong> @publicMessage
+    </div>
+}
+
+@code {
+    private string publicMessage = string.Empty;
+    private bool isLoadingPublic = false;
+
+    private async Task CallPublicApi()
+    {
+        isLoadingPublic = true;
+        publicMessage = string.Empty;
+        
+        try
+        {
+            publicMessage = await ApiService.GetPublicMessageAsync();
+        }
+        catch (Exception ex)
+        {
+            publicMessage = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isLoadingPublic = false;
+        }
+    }
+}

@@ -1,0 +1,24 @@
+﻿@inherits LayoutComponentBase
+<div class="page">
+    <div class="sidebar">
+        <NavMenu />
+    </div>
+
+    <main>
+        <div class="top-row px-4">
+            <AuthorizeView>
+                <Authorized>
+                    <span class="me-3">👋 Hello, @context.User.Identity?.Name!</span>
+                    <a href="authentication/logout" class="btn btn-sm btn-outline-danger">Log out</a>
+                </Authorized>
+                <NotAuthorized>
+                    <a href="authentication/login" class="btn btn-sm btn-primary">Log in</a>
+                </NotAuthorized>
+            </AuthorizeView>
+        </div>
+
+        <article class="content px-4">
+            @Body
+        </article>
+    </main>
+</div>
