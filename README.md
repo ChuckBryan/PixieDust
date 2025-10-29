@@ -274,12 +274,171 @@ az ad app permission add --id $clientAppId \
 az ad app permission admin-consent --id $clientAppId
 ```
 
+## Verifying Setup in Azure Portal
+
+After running the setup script, you can verify everything in the Azure Portal:
+
+### Navigate to Azure AD
+1. Go to [portal.azure.com](https://portal.azure.com)
+2. Ensure you're in the correct tenant (top-right "Directory + subscription")
+3. Open **Microsoft Entra ID** (formerly Azure AD)
+
+### View App Registrations
+**Path:** Microsoft Entra ID > App registrations > Owned applications
+
+You should see two applications:
+- **PixieDust-API** (Application ID: from .env file)
+- **PixieDust-Client** (Application ID: from .env file)
+
+#### Verify PixieDust-API
+1. Click on **PixieDust-API**
+2. **Overview** - Confirm Application (client) ID
+3. **Expose an API**
+   - Application ID URI: `api://{your-api-app-id}`
+   - Scopes defined: `access_as_user` (Status: Enabled)
+4. **Manifest** (advanced)
+   - `oauth2PermissionScopes` contains `access_as_user`
+   - `requestedAccessTokenVersion`: 2
+
+#### Verify PixieDust-Client
+1. Click on **PixieDust-Client**
+2. **Overview** - Confirm Application (client) ID
+3. **Authentication**
+   - Platform: **Single-page application**
+   - Redirect URIs:
+     - `https://localhost:5001/authentication/login-callback`
+     - `https://localhost:5001/authentication/logout-callback`
+4. **API permissions**
+   - Should show: **PixieDust-API**
+   - Delegated permission: `access_as_user`
+   - Status: **Granted for {your-tenant}**
+   - If not granted, click "Grant admin consent for {tenant}"
+
+### View Enterprise Applications (Service Principals)
+**Path:** Microsoft Entra ID > Enterprise applications > All applications
+
+You should see the same two applications here (these are the Service Principal instances):
+- **PixieDust-API**
+- **PixieDust-Client**
+
+**Note:** If you don't see them, remove any filters (like "Application type == Enterprise Applications").
+
+#### What Service Principals Represent
+- **App Registration** = the application definition (blueprint)
+- **Service Principal** = the instance of the app in your tenant (where permissions and consent are stored)
+- Without a Service Principal, Azure AD cannot issue tokens for that resource
+
+## Teardown and Rebuild
+
+### Complete Teardown
+
+To completely remove the Azure AD setup and start fresh:
+
+```powershell
+# Get app IDs from .env or Azure Portal
+$apiAppId = "your-api-app-id"
+$clientAppId = "your-client-app-id"
+
+# Delete service principals (Enterprise Applications)
+az ad sp delete --id $apiAppId
+az ad sp delete --id $clientAppId
+
+# Delete app registrations
+az ad app delete --id $apiAppId
+az ad app delete --id $clientAppId
+```
+
+Or delete via Azure Portal:
+1. **App registrations** > Select each app > **Delete**
+2. **Enterprise applications** > Select each app > **Delete** (if not auto-deleted)
+
+### Rebuild from Scratch
+
+After teardown, rebuild everything:
+
+```powershell
+# 1. Clean local configuration
+Remove-Item .env -ErrorAction SilentlyContinue
+Remove-Item src/PixieDust.Api/appsettings.Development.json -ErrorAction SilentlyContinue
+Remove-Item patch-api.json -ErrorAction SilentlyContinue
+
+# 2. Re-run Azure AD setup script
+cd scripts
+.\setup-azure-ad.ps1
+
+# 3. The script will:
+#    - Create new API and Client app registrations
+#    - Set Application ID URI for API (api://{api-app-id})
+#    - Expose access_as_user scope
+#    - Configure SPA redirect URIs for Client
+#    - Create Service Principals for both apps
+#    - Grant permissions and admin consent
+#    - Generate new .env file with new IDs
+
+# 4. Update local app configurations
+# The script outputs instructions to update:
+#    - src/PixieDust.Api/appsettings.Development.json
+#    - src/PixieDust.BlazorPwa/wwwroot/appsettings.json
+```
+
+### Key Configuration Files to Update
+
+After running the setup script, manually update these files with the new IDs:
+
+**src/PixieDust.Api/appsettings.Development.json:**
+```json
+{
+  "AzureAd": {
+    "Instance": "https://login.microsoftonline.com/",
+    "TenantId": "your-tenant-id",
+    "ClientId": "your-api-app-id",
+    "Audience": "api://your-api-app-id"
+  }
+}
+```
+
+**src/PixieDust.BlazorPwa/wwwroot/appsettings.json:**
+```json
+{
+  "AzureAd": {
+    "Authority": "https://login.microsoftonline.com/your-tenant-id",
+    "ClientId": "your-client-app-id",
+    "ValidateAuthority": true
+  },
+  "Api": {
+    "BaseUrl": "https://localhost:5000",
+    "Scopes": [
+      "api://your-api-app-id/access_as_user"
+    ]
+  }
+}
+```
+
+### Common Rebuild Issues
+
+**Issue: AADSTS500011 - Resource principal not found**
+- **Cause:** Application ID URI not set on API app
+- **Fix:** Run `az ad app show --id {api-app-id} --query identifierUris` to verify
+- **Solution:** Re-run setup script or manually set via Portal (Expose an API)
+
+**Issue: AADSTS650052 - Service principal missing**
+- **Cause:** Enterprise Application (Service Principal) not created
+- **Fix:** Run `az ad sp show --id {app-id}` to check
+- **Solution:** Create with `az ad sp create --id {app-id}`
+
+**Issue: AADSTS65001 - No consent granted**
+- **Cause:** Admin consent not granted for API permissions
+- **Fix:** Portal > Client App > API permissions > Grant admin consent
+- **Or CLI:** `az ad app permission admin-consent --id {client-app-id}`
+
 ## Development Tips
 
 - **HTTPS is required** - Azure AD requires HTTPS for redirect URIs
 - **Use separate terminals** - Run API and Blazor PWA in separate terminal windows
 - **Check browser console** - MSAL logs helpful authentication debugging info
 - **Test in incognito** - Clear auth state by testing in a private browser window
+- **Service Principals auto-create** - When you grant consent or a user signs in, Azure AD creates the Service Principal automatically if it doesn't exist
+- **Use GUID-based URIs** - Application ID URI `api://{app-id}` is more reliable than custom names
 
 ## Resources
 

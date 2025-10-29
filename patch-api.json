@@ -1,0 +1,20 @@
+{
+  "identifierUris": [
+    "api://8c227c45-8bb4-4eec-a1da-c39ae6d3fad1"
+  ],
+  "api": {
+    "requestedAccessTokenVersion": 2,
+    "oauth2PermissionScopes": [
+      {
+        "adminConsentDescription": "Allow the application to access the PixieDust API on behalf of the signed-in user.",
+        "adminConsentDisplayName": "Access PixieDust API",
+        "id": "3cde3b44-4f6c-4016-ad52-dae1eb008aba",
+        "isEnabled": true,
+        "type": "User",
+        "userConsentDescription": "Allow the application to access the PixieDust API on your behalf.",
+        "userConsentDisplayName": "Access PixieDust API",
+        "value": "access_as_user"
+      }
+    ]
+  }
+}

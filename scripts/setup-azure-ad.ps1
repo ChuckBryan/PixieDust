@@ -14,12 +14,11 @@
 param(
     [string]$ApiDisplayName = "PixieDust-API",
     [string]$ClientDisplayName = "PixieDust-Client",
-    [string]$ApiIdentifierUri = "api://pixiedust-api",
     [string]$RedirectUri = "https://localhost:5001/authentication/login-callback"
 )
 
 Write-Host "╔════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
-Write-Host "║   PixieDust - Azure AD Setup for PKCE Flow                ║" -ForegroundColor Cyan
+Write-Host "║   PixieDust - Azure AD Setup for PKCE Flow                 ║" -ForegroundColor Cyan
 Write-Host "╚════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
 Write-Host ""
 
@@ -97,29 +96,39 @@ if ($existingApiApp) {
 # Generate a new GUID for the scope ID
 $scopeId = [System.Guid]::NewGuid().ToString()
 
+# Use GUID-based Application ID URI for reliability
+$ApiIdentifierUri = "api://$apiAppId"
+
 Write-Host ""
-Write-Host "Configuring API scope (access_as_user)..." -ForegroundColor Yellow
+Write-Host "Configuring API Application ID URI and scope (access_as_user)..." -ForegroundColor Yellow
 
-# Create the scope JSON
-$scopeJson = @"
-{
-    "oauth2PermissionScopes": [{
-        "adminConsentDescription": "Allow the application to access the PixieDust API on behalf of the signed-in user.",
-        "adminConsentDisplayName": "Access PixieDust API",
-        "id": "$scopeId",
-        "isEnabled": true,
-        "type": "User",
-        "userConsentDescription": "Allow the application to access the PixieDust API on your behalf.",
-        "userConsentDisplayName": "Access PixieDust API",
-        "value": "access_as_user"
-    }]
-}
-"@
+# Build Graph patch for API: set identifierUris and expose access_as_user scope
+$apiPatchObject = [ordered]@{
+    identifierUris = @($ApiIdentifierUri)
+    api = [ordered]@{
+        requestedAccessTokenVersion = 2
+        oauth2PermissionScopes     = @(
+            [ordered]@{
+                adminConsentDescription  = "Allow the application to access the PixieDust API on behalf of the signed-in user."
+                adminConsentDisplayName  = "Access PixieDust API"
+                id                       = $scopeId
+                isEnabled                = $true
+                type                     = "User"
+                userConsentDescription   = "Allow the application to access the PixieDust API on your behalf."
+                userConsentDisplayName   = "Access PixieDust API"
+                value                    = "access_as_user"
+            }
+        )
+    }
+} | ConvertTo-Json -Depth 6
 
-# Update the app with the scope
-az ad app update --id $apiObjectId --identifier-uris "$ApiIdentifierUri" --set api="$scopeJson" 2>$null
+az rest --method PATCH `
+    --uri "https://graph.microsoft.com/v1.0/applications/$apiObjectId" `
+    --headers "Content-Type=application/json" `
+    --body $apiPatchObject 2>$null | Out-Null
 
-Write-Host "✓ API scope configured" -ForegroundColor Green
+Write-Host "✓ API identifier URI and scope configured" -ForegroundColor Green
+Write-Host "  Identifier URI: $ApiIdentifierUri" -ForegroundColor Gray
 Write-Host "  Scope: $ApiIdentifierUri/access_as_user" -ForegroundColor Gray
 
 Write-Host ""
@@ -163,16 +172,22 @@ if ($existingClientApp) {
 Write-Host ""
 Write-Host "Configuring SPA platform and redirect URIs..." -ForegroundColor Yellow
 
-# Configure SPA platform with redirect URI
-$spaConfig = @"
-{
-    "redirectUris": ["$RedirectUri", "https://localhost:5001/authentication/logout-callback"]
-}
-"@
+# Configure SPA platform with redirect URIs via Microsoft Graph (idempotent)
+$spaPatchObject = [ordered]@{
+    spa = [ordered]@{
+        redirectUris = @(
+            "$RedirectUri",
+            "https://localhost:5001/authentication/logout-callback"
+        )
+    }
+} | ConvertTo-Json -Depth 4
 
-az ad app update --id $clientObjectId --set spa="$spaConfig" 2>$null
+az rest --method PATCH `
+    --uri "https://graph.microsoft.com/v1.0/applications/$clientObjectId" `
+    --headers "Content-Type=application/json" `
+    --body $spaPatchObject 2>$null | Out-Null
 
-# Enable implicit flow tokens (for fallback scenarios)
+# Enable ID/Access token issuance (Web implicit settings) using Azure CLI as a convenience
 az ad app update --id $clientObjectId `
     --enable-access-token-issuance true `
     --enable-id-token-issuance true 2>$null
@@ -183,30 +198,73 @@ Write-Host "  PKCE: Enabled (default for SPA)" -ForegroundColor Gray
 
 Write-Host ""
 Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host " Step 3: Granting API Permissions" -ForegroundColor Cyan
+Write-Host " Step 3: Creating Service Principals" -ForegroundColor Cyan
+Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+
+Write-Host "Checking Service Principal for API app..." -ForegroundColor Yellow
+$apiSpExists = az ad sp show --id $apiAppId 2>$null
+if (-not $apiSpExists) {
+    Write-Host "Creating Service Principal for API app..." -ForegroundColor Yellow
+    az ad sp create --id $apiAppId 2>$null | Out-Null
+    Write-Host "✓ Service Principal created for API" -ForegroundColor Green
+} else {
+    Write-Host "✓ Service Principal already exists for API" -ForegroundColor Green
+}
+
+Write-Host "Checking Service Principal for Client app..." -ForegroundColor Yellow
+$clientSpExists = az ad sp show --id $clientAppId 2>$null
+if (-not $clientSpExists) {
+    Write-Host "Creating Service Principal for Client app..." -ForegroundColor Yellow
+    az ad sp create --id $clientAppId 2>$null | Out-Null
+    Write-Host "✓ Service Principal created for Client" -ForegroundColor Green
+} else {
+    Write-Host "✓ Service Principal already exists for Client" -ForegroundColor Green
+}
+
+Write-Host ""
+Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+Write-Host " Step 4: Granting API Permissions" -ForegroundColor Cyan
 Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
 
 Write-Host "Adding API permission to client app..." -ForegroundColor Yellow
 
-# Grant API permission
+# Determine scope ID (reuse existing if present)
+$existingScopeId = az ad app show --id $apiAppId --query "api.oauth2PermissionScopes[?value=='access_as_user'].id | [0]" -o tsv 2>$null
+if (-not $existingScopeId -or $existingScopeId -eq "") {
+    $existingScopeId = $scopeId
+}
+
+# Grant API permission for the access_as_user scope
 az ad app permission add `
     --id $clientObjectId `
     --api $apiAppId `
-    --api-permissions "$scopeId=Scope" 2>$null
+    --api-permissions "$existingScopeId=Scope" 2>$null
 
 Write-Host "✓ API permission added" -ForegroundColor Green
 
 Write-Host ""
 Write-Host "Granting admin consent..." -ForegroundColor Yellow
 
-# Grant admin consent (may require admin privileges)
+# Use permission grant instead of admin-consent for delegated permissions (more reliable)
 try {
-    az ad app permission admin-consent --id $clientObjectId 2>$null
-    Write-Host "✓ Admin consent granted" -ForegroundColor Green
+    az ad app permission grant `
+        --id $clientAppId `
+        --api $apiAppId `
+        --scope "access_as_user" 2>$null | Out-Null
+    Write-Host "✓ Permission granted (user consent)" -ForegroundColor Green
+    
+    # Also try admin consent (may require admin privileges)
+    try {
+        az ad app permission admin-consent --id $clientObjectId 2>$null
+        Write-Host "✓ Admin consent granted" -ForegroundColor Green
+    } catch {
+        Write-Host "⚠ Could not grant admin consent automatically" -ForegroundColor Yellow
+        Write-Host "  User consent is sufficient for PKCE flow" -ForegroundColor Gray
+        Write-Host "  Or run: az ad app permission admin-consent --id $clientObjectId" -ForegroundColor Gray
+    }
 } catch {
-    Write-Host "⚠ Could not grant admin consent automatically" -ForegroundColor Yellow
+    Write-Host "⚠ Could not grant permissions automatically" -ForegroundColor Yellow
     Write-Host "  You may need to grant consent manually in the Azure Portal" -ForegroundColor Gray
-    Write-Host "  Or run: az ad app permission admin-consent --id $clientObjectId" -ForegroundColor Gray
 }
 
 Write-Host ""
