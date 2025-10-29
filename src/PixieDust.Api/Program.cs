@@ -5,7 +5,21 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add Azure AD authentication
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddMicrosoftIdentityWebApi(builder.Configuration.GetSection("AzureAd"));
+    .AddMicrosoftIdentityWebApi(options =>
+    {
+        builder.Configuration.Bind("AzureAd", options);
+        
+        // Configure token validation parameters
+        options.TokenValidationParameters.ValidAudiences = new[]
+        {
+            builder.Configuration["AzureAd:ClientId"],
+            $"api://{builder.Configuration["AzureAd:ClientId"]}"
+        };
+    },
+    options =>
+    {
+        builder.Configuration.Bind("AzureAd", options);
+    });
 
 // Add authorization
 builder.Services.AddAuthorization();

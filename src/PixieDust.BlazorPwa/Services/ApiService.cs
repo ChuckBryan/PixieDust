@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Components.WebAssembly.Authentication;
+using Microsoft.Extensions.Configuration;
 
 namespace PixieDust.BlazorPwa.Services;
 
@@ -7,11 +8,13 @@ public class ApiService : IApiService
 {
     private readonly HttpClient _httpClient;
     private readonly IAccessTokenProvider _tokenProvider;
+    private readonly string[] _apiScopes;
 
-    public ApiService(IHttpClientFactory httpClientFactory, IAccessTokenProvider tokenProvider)
+    public ApiService(IHttpClientFactory httpClientFactory, IAccessTokenProvider tokenProvider, IConfiguration configuration)
     {
         _httpClient = httpClientFactory.CreateClient("PixieDust.Api");
         _tokenProvider = tokenProvider;
+        _apiScopes = configuration.GetSection("Api:Scopes").Get<string[]>() ?? Array.Empty<string>();
     }
 
     public async Task<string> GetPublicMessageAsync()
@@ -31,8 +34,12 @@ public class ApiService : IApiService
     {
         try
         {
-            // Get the access token
-            var tokenResult = await _tokenProvider.RequestAccessToken();
+            // Get the access token with the specific API scope
+            var tokenResult = await _tokenProvider.RequestAccessToken(
+                new AccessTokenRequestOptions
+                {
+                    Scopes = _apiScopes
+                });
             
             if (!tokenResult.TryGetToken(out var token))
             {
@@ -64,8 +71,12 @@ public class ApiService : IApiService
     {
         try
         {
-            // Get the access token
-            var tokenResult = await _tokenProvider.RequestAccessToken();
+            // Get the access token with the specific API scope
+            var tokenResult = await _tokenProvider.RequestAccessToken(
+                new AccessTokenRequestOptions
+                {
+                    Scopes = _apiScopes
+                });
             
             if (!tokenResult.TryGetToken(out var token))
             {

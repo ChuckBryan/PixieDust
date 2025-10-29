@@ -84,7 +84,7 @@ cd scripts
 
 This script will:
 - Create the API app registration
-- Expose an API scope (`api://pixiedust-api/access_as_user`)
+- Expose an API scope (`api://{api-app-id}/access_as_user`)
 - Create the Client app registration (SPA platform)
 - Configure redirect URIs for local development
 - Grant API permissions
@@ -219,6 +219,52 @@ PWA will be available at: `https://localhost:5001`
 ### "Token validation fails"
 - Verify the API's `TenantId` and `ClientId` match the API app registration
 - Check that the `Audience` is set correctly (`api://your-api-app-id`)
+
+## Blazor PWA authentication: what we fixed to make it work ✅
+
+This is a concise checklist of the changes that made the end-to-end sign-in, API call, and sign-out flow work reliably in local dev.
+
+1) Lock ports to match Azure AD redirects
+- `PixieDust.BlazorPwa/Properties/launchSettings.json`: `https://localhost:5001`
+- `PixieDust.Api/Properties/launchSettings.json`: `https://localhost:5000`
+- Azure AD SPA Redirect URIs: add both
+  - `https://localhost:5001/authentication/login-callback`
+  - `https://localhost:5001/authentication/logout-callback`
+
+2) Use GUID-based Application ID URI for the API
+- Set the API app's Application ID URI to `api://{api-app-id}` (not a friendly name)
+- Scope: `access_as_user` → full scope string is `api://{api-app-id}/access_as_user`
+- Our setup script patches this via Microsoft Graph and creates Service Principals for both apps
+
+3) Ensure tokens are requested with the correct scope in the client
+- `src/PixieDust.BlazorPwa/Program.cs`: bind scopes from configuration
+- `src/PixieDust.BlazorPwa/Services/ApiService.cs`: request tokens with
+  `RequestAccessToken(new AccessTokenRequestOptions { Scopes = _apiScopes })`
+
+4) Include the MSAL JS bootstrap script
+- `src/PixieDust.BlazorPwa/wwwroot/index.html` must include:
+  `<script src="_content/Microsoft.Authentication.WebAssembly.Msal/AuthenticationService.js"></script>`
+
+5) API audience validation alignment
+- `src/PixieDust.Api/appsettings.Development.json`:
+  - `AzureAd:ClientId` = API app ID
+  - `AzureAd:Audience` = `api://{api-app-id}`
+- `src/PixieDust.Api/Program.cs`: accept valid audiences for the API
+  (supports `api://{api-app-id}` and `{api-app-id}`)
+
+6) Logout must be initiated from within the page
+- Use the official extension per Microsoft docs:
+  - `MainLayout.razor`: `@using Microsoft.AspNetCore.Components.WebAssembly.Authentication`
+  - `Nav.NavigateToLogout("authentication/logout", returnUrl: "/");`
+- Avoid posting a form to `/authentication/logout` (leads to 405 or
+  "The logout was not initiated from within the page")
+
+7) Common causes and fixes we hit
+- AADSTS50011 (redirect URI mismatch): ports or callback paths didn’t match
+- AADSTS650052 (service principal missing): explicitly create with `az ad sp create --id {app-id}`
+- Audience validation failed: align API audience and client-requested scope
+
+With the above in place, the app signs in, calls the protected API, and signs out cleanly using PKCE.
 
 ## Azure AD Setup (Detailed)
 
