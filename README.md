@@ -497,6 +497,10 @@ After running the setup script, manually update these files with the new IDs:
 
 MIT
 
+## GitHub Copilot Support
+
+This repository includes a Copilot prompt file at `.github/prompts/pixiedust.prompt.md` to guide code generation and suggestions. The prompt captures architecture, auth constraints, ports, coding conventions, and troubleshooting cues so Copilot stays consistent with the project's patterns.
+
 ## Contributing
 
 This is a proof-of-concept demo. Feel free to fork and extend!
